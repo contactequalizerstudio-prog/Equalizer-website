@@ -31,7 +31,6 @@ function noterAnglais(reponses: unknown) {
 
 export async function POST(request: Request) {
   try {
-    const resend = new Resend(process.env.RESEND_API_KEY);
     const body = await request.json();
     const {
       nom, dateNaissance, email, telephone, adresse, facebook,
@@ -40,11 +39,15 @@ export async function POST(request: Request) {
       anglaisDeclare, reponsesEn, texteEn, photo, consentement,
     } = body;
 
-    if (!nom || !email || !telephone) {
-      return NextResponse.json(
-        { error: "Champs obligatoires manquants." },
-        { status: 400 }
-      );
+    /* Nommer ce qui manque : un refus qui ne dit pas quoi corriger oblige la
+       candidate à tout recommencer à l'aveugle. */
+    const manque = [!nom && "le nom", !email && "l'adresse e-mail", !telephone && "le numéro de téléphone"]
+      .filter(Boolean) as string[];
+    if (manque.length) {
+      const liste = manque.length > 1
+        ? manque.slice(0, -1).join(", ") + " et " + manque[manque.length - 1]
+        : manque[0];
+      return NextResponse.json({ error: `Il manque ${liste}.` }, { status: 400 });
     }
 
     const anglais = noterAnglais(reponsesEn);
@@ -103,6 +106,12 @@ export async function POST(request: Request) {
         <td style="padding:9px 0;color:#fff;font-size:13px;border-bottom:1px solid #1a1a1a">${value || "—"}</td>
       </tr>`;
 
+    /* L'e-mail n'est qu'un avis : il se construit après l'enregistrement, et
+       une clé d'envoi manquante ne doit pas coûter la candidature. */
+    let mailEnvoye = false;
+    let mailErreur: unknown = null;
+    try {
+    const resend = new Resend(process.env.RESEND_API_KEY ?? "");
     const { error } = await resend.emails.send({
       from: "Equalizer Studio <onboarding@resend.dev>",
       to: DESTINATION_EMAIL,
@@ -169,14 +178,18 @@ export async function POST(request: Request) {
       `,
     });
 
-    if (error) {
-      console.error("Resend error:", error);
-      // La candidature est en base : on ne renvoie pas d'échec à la candidate
-      // pour un e-mail d'avis qui n'est pas parti.
-      if (enregistree) return NextResponse.json({ success: true, enregistree });
+    if (error) mailErreur = error; else mailEnvoye = true;
+    } catch (err) {
+      /* Une clé d'envoi absente ou invalide fait lever le constructeur. Cela ne
+         doit rien coûter à la candidate : sa candidature est déjà en base. */
+      mailErreur = err;
+    }
+    if (mailErreur) console.error("Resend error:", mailErreur);
+
+    // On ne renvoie un échec que si rien n'a abouti : ni la base, ni l'e-mail.
+    if (!enregistree && !mailEnvoye) {
       return NextResponse.json({ error: "Échec de l'envoi." }, { status: 500 });
     }
-
     return NextResponse.json({ success: true, enregistree });
   } catch (err) {
     console.error("Candidature API error:", err);

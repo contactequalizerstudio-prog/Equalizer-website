@@ -170,6 +170,12 @@ export default function CandidatureForm() {
   const [photo, setPhoto] = useState("");
   const [photoNom, setPhotoNom] = useState("");
   const [photoErreur, setPhotoErreur] = useState("");
+  /* Le serveur n'accepte une candidature qu'avec un nom, un e-mail et un
+     téléphone. Tant que la vérification n'avait lieu qu'à l'envoi, une
+     candidate remplissait trois sections, ajoutait sa photo, et se faisait
+     renvoyer un « une erreur est survenue » qui ne disait pas quoi corriger.
+     On vérifie donc dès la fin de la première section, et on nomme le champ. */
+  const [erreur, setErreur] = useState("");
   const [consentement, setConsentement] = useState(false);
 
   const choisirPhoto = async (e: { target: { files: FileList | null } }) => {
@@ -188,6 +194,26 @@ export default function CandidatureForm() {
     }
   };
 
+  const manquants = () => {
+    const m: { id: string; texte: string }[] = [];
+    if (!nom.trim()) m.push({ id: "c-nom", texte: "votre nom" });
+    if (!email.trim()) m.push({ id: "c-email", texte: "votre adresse e-mail" });
+    else if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email.trim()))
+      m.push({ id: "c-email", texte: "une adresse e-mail valide" });
+    if (!telephone.trim()) m.push({ id: "c-tel", texte: "votre numéro de téléphone" });
+    return m;
+  };
+
+  const signaler = (m: { id: string; texte: string }[]) => {
+    const liste = m.length > 1
+      ? m.slice(0, -1).map((x) => x.texte).join(", ") + " et " + m[m.length - 1].texte
+      : m[0].texte;
+    setErreur(`Il manque ${liste}.`);
+    const champ = document.getElementById(m[0].id);
+    champ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    champ?.focus({ preventScroll: true });
+  };
+
   const repondre = (i: number, v: string) =>
     setReponsesEn((prev: string[]) => prev.map((x, k) => (k === i ? v : x)));
 
@@ -196,10 +222,19 @@ export default function CandidatureForm() {
     setStep(n);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
-  const goNext = goTo(2);
+  const goNext = (e: React.FormEvent) => {
+    e.preventDefault();
+    const m = manquants();
+    if (m.length) return signaler(m);
+    setErreur("");
+    goTo(2)(e);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const m = manquants();
+    if (m.length) { setStep(1); window.scrollTo({ top: 0, behavior: "smooth" }); setTimeout(() => signaler(m), 400); return; }
+    setErreur("");
     setStatus("sending");
     try {
       const res = await fetch("/api/candidature", {
@@ -213,8 +248,12 @@ export default function CandidatureForm() {
           photo: consentement ? photo : "", consentement,
         }),
       });
-      setStatus(res.ok ? "sent" : "error");
+      if (res.ok) return setStatus("sent");
+      const d = (await res.json().catch(() => ({}))) as { error?: string };
+      setErreur(d.error || "");
+      setStatus("error");
     } catch {
+      setErreur("");
       setStatus("error");
     }
   };
@@ -372,6 +411,7 @@ export default function CandidatureForm() {
           >
             Continuer — Section 2 →
           </button>
+          {erreur && <p className="text-red-400 text-xs text-center">{erreur}</p>}
         </form>
       )}
 
@@ -576,7 +616,10 @@ export default function CandidatureForm() {
 
           {status === "error" && (
             <p className="text-red-400 text-xs text-center">
-              Une erreur est survenue. Veuillez réessayer ou nous contacter directement.
+              {erreur || "Une erreur est survenue."} Vous pouvez réessayer, ou nous écrire à{" "}
+              <a href="mailto:contact.equalizerstudio@gmail.com" className="text-gold underline">
+                contact.equalizerstudio@gmail.com
+              </a>.
             </p>
           )}
         </form>
